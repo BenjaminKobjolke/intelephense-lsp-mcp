@@ -33,6 +33,22 @@ def test_graphify_command_checks_each_command_and_exits_explicitly() -> None:
 def test_graphify_command_checks_directed_without_saved_interpreter(
     tmp_path: Path, directed: bool
 ) -> None:
+    result = _run_graphify_update(tmp_path, directed=directed)
+
+    assert f"directed: {directed}" in result.stdout
+    assert (result.returncode == 0) is directed
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="batch files need cmd.exe")
+def test_graphify_command_stops_when_graph_is_missing(tmp_path: Path) -> None:
+    result = _run_graphify_update(tmp_path, directed=None)
+
+    assert "graph.json not found" in result.stdout
+    assert "[1/2]" not in result.stdout
+    assert result.returncode == 1
+
+
+def _run_graphify_update(tmp_path: Path, directed: bool | None) -> subprocess.CompletedProcess[str]:
     system32 = Path(os.environ["SYSTEMROOT"]) / "System32"
     bin_dir = tmp_path / "bin"
     for folder in ("bin", "tools", "graphify-out"):
@@ -40,9 +56,10 @@ def test_graphify_command_checks_directed_without_saved_interpreter(
     # attrib only prints and exits 0 for these arguments, so it stands in for graphify.
     shutil.copy(system32 / "attrib.exe", bin_dir / "graphify.exe")
     shutil.copy(TOOLS_DIR / "graphify_update.bat", tmp_path / "tools")
-    (tmp_path / "graphify-out" / "graph.json").write_text(
-        json.dumps({"directed": directed, "nodes": []}), encoding="utf-8"
-    )
+    if directed is not None:
+        (tmp_path / "graphify-out" / "graph.json").write_text(
+            json.dumps({"directed": directed, "nodes": []}), encoding="utf-8"
+        )
     path = os.pathsep.join([str(bin_dir), str(Path(sys.executable).parent), str(system32)])
 
     result = subprocess.run(
@@ -54,5 +71,4 @@ def test_graphify_command_checks_directed_without_saved_interpreter(
         timeout=30,
     )
 
-    assert f"directed: {directed}" in result.stdout
-    assert (result.returncode == 0) is directed
+    return result

@@ -1,21 +1,14 @@
 @echo off
 setlocal enabledelayedexpansion
 REM ===========================================================================
-REM graphify_update.bat  --  TEMPLATE
+REM graphify_update.bat
 REM
-REM Manual, no-AI code-graph refresh + smoke test. Copy this into your
-REM project's  tools\  folder and adjust CODE_DIR below to your source folder
-REM (lib / src / app / internal ...). Run it any time to check graphify works.
+REM Manual, no-AI live code-graph refresh + smoke test. Run it any time to
+REM check that graphify works for this project.
 REM
 REM What it does (no LLM, no API key, no token cost):
-REM   [1/2] Code-only AST refresh via `graphify update` -- re-extracts code only.
-REM         NOTE: this writes the AST cache under CODE_DIR\graphify-out\. It does
-REM         NOT rebuild the live root graphify-out\graph.json that queries read.
-REM         For an authoritative DIRECTED rebuild of the live graph, run
-REM              /graphify CODE_DIR --directed
-REM         inside Claude (the skill flow) -- a .bat cannot do that step.
-REM   [2/2] Smoke test -- confirm the live root graph exists, is directed, and
-REM         answers a query. This is the "does graphify actually work here" check.
+REM   [1/2] Code-only AST refresh of the live root graph via `graphify update`.
+REM   [2/2] Smoke test -- confirm the graph is directed and answers a query.
 REM ===========================================================================
 
 REM ---- adjust this to your project's code folder -------------------------------
@@ -41,17 +34,19 @@ if errorlevel 1 (
   )
 )
 
-echo === [1/2] code-only AST refresh (no LLM) : %CODE_DIR% ===
-"%GRAPHIFY%" update "%CODE_DIR%"
-if errorlevel 1 goto :command_failed
-echo.
-
-echo === [2/2] smoke test: live root graph ===
 if not exist "graphify-out\graph.json" (
   echo ERROR: graphify-out\graph.json not found.
   echo Build it in Claude:  /graphify %CODE_DIR% --directed
   popd & endlocal & exit /b 1
 )
+REM The CLI would otherwise build an undirected first graph.
+set "GRAPHIFY_OUT=%CD%\graphify-out"
+echo === [1/2] code-only AST refresh (no LLM) : %CODE_DIR% ===
+"%GRAPHIFY%" update "%CD%\%CODE_DIR%"
+if errorlevel 1 goto :command_failed
+echo.
+
+echo === [2/2] smoke test: live root graph ===
 REM Report directed flag + node count of the LIVE root graph (must be directed:True).
 REM Without a saved interpreter any python works; if none runs, the smoke test fails.
 set "GPY2=python"
@@ -64,7 +59,7 @@ echo --- god nodes (top 5) ---
 if errorlevel 1 goto :command_failed
 echo.
 echo --- sample query ---
-"%GRAPHIFY%" query "What are the main modules and how do they connect?"
+"%GRAPHIFY%" query "What are the main modules and how do they connect?" --context call
 if errorlevel 1 goto :command_failed
 
 popd
