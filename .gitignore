@@ -11,3 +11,7 @@ src/graphify-out/
 coding-rules.json
 /PLAN_*.md
 tickets/
+HANDOFF.md
+PLAN.md
+code_analysis_results/
+.reasonix/
