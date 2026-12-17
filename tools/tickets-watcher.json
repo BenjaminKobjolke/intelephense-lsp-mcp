@@ -32,10 +32,10 @@
       "test": "green"
     },
     "uv run python -m ruff check src tests": {
-      "test": "failed"
+      "test": "green"
     },
     "uv run python -m mypy src": {
-      "test": "failed"
+      "test": "green"
     }
   }
 }
