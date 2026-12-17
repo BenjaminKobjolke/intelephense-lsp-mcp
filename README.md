@@ -214,7 +214,7 @@ diagnostics = get_diagnostics(
 
 The signature is `get_diagnostics(project_path, min_severity="hint", ignore_unused_underscore=True, ignore_patterns=None, timeout=3.0, include_paths: list[str] | None = None)`. Each include path must be an absolute path to an existing directory. `None` and `[]` preserve the prior behavior; included directories provide symbols only and are never opened as diagnostic targets or included in returned paths.
 
-For non-empty include paths, the API waits for an indexing cycle to finish before opening project files. This readiness wait is bounded by the LSP request timeout (30 seconds by default); diagnostic collection then uses the independent `timeout` argument (3 seconds by default). Readiness timeout, server exit, or indexing errors raise an error instead of returning an empty result. The client supports legacy `indexingStarted`/`indexingEnded` notifications and work-done `$/progress` indexing events.
+For non-empty include paths, each API call asks Intelephense to rebuild its workspace index, then waits for an indexing cycle to finish before opening project files. This intentionally gives up warm-cache startup speed: repeated calls pay the indexing cost so an unchanged cached workspace cannot skip the completion notification and leave the readiness wait stuck. Project files remain the only diagnostic targets. The readiness wait is bounded by the LSP request timeout (30 seconds by default); diagnostic collection then uses the independent `timeout` argument (3 seconds by default). Readiness timeout, server exit, or indexing errors raise an error instead of returning an empty result. The client supports legacy `indexingStarted`/`indexingEnded` notifications and work-done `$/progress` indexing events.
 
 ## Testing
 
@@ -234,7 +234,7 @@ For a reproducible installation, pin the actual full commit recorded by this tod
 python -m pip install --upgrade --force-reinstall --no-deps "git+https://github.com/BenjaminKobjolke/intelephense-mpc-windows.git@<published-full-commit>"
 ```
 
-The renamed repository URL is equivalent: `https://github.com/BenjaminKobjolke/intelephense-lsp-mcp.git`. The CLI Code Analyzer package gate can inspect the published signature with:
+The renamed repository URL is equivalent: `https://github.com/BenjaminKobjolke/intelephense-lsp-mcp.git`. Consumers should install the full commit published by the watcher after this change is committed and pushed. The CLI Code Analyzer package gate can inspect the published signature with:
 
 ```powershell
 python -c "import inspect; from intelephense_watcher.api import get_diagnostics; print(inspect.signature(get_diagnostics))"

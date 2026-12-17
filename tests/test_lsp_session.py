@@ -64,6 +64,23 @@ def test_include_paths_validate_and_deduplicate_without_mutation(
         LspSession("/workspace", lambda _: None, ["relative"])
 
 
+@pytest.mark.parametrize("include_paths", [None, []])
+def test_initialization_does_not_clear_cache_without_include_paths(
+    include_paths: list[str] | None,
+) -> None:
+    params = LspSession("/workspace", lambda _: None, include_paths).initialization_params()
+    assert "initializationOptions" not in params
+
+
+def test_initialization_clears_cache_for_include_paths(tmp_path: Path) -> None:
+    dependency = tmp_path / "dependency"
+    dependency.mkdir()
+    params = LspSession(
+        "/workspace", lambda _: None, [str(dependency)]
+    ).initialization_params()
+    assert params["initializationOptions"] == {"clearCache": True}
+
+
 @pytest.mark.parametrize(
     "events",
     [

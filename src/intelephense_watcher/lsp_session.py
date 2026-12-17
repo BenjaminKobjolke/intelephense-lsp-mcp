@@ -70,6 +70,11 @@ class LspSession:
             "processId": os.getpid(),
             "rootUri": workspace_uri,
             "rootPath": self.workspace_path,
+            **(
+                {"initializationOptions": {"clearCache": True}}
+                if self.include_paths
+                else {}
+            ),
             "capabilities": {
                 "textDocument": {
                     "publishDiagnostics": {"relatedInformation": True},
