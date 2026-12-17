@@ -33,7 +33,9 @@ class RecordingClient:
         self.stopped = True
 
 
-def test_include_paths_and_diagnostics_are_limited_to_open_project_files(tmp_path: Path) -> None:
+def test_include_paths_and_diagnostics_are_limited_to_open_project_files(
+    tmp_path: Path,
+) -> None:
     project = tmp_path / "project"
     project.mkdir()
     target = project / "main.php"
@@ -45,8 +47,12 @@ def test_include_paths_and_diagnostics_are_limited_to_open_project_files(tmp_pat
     def create(*args, **kwargs):
         client = RecordingClient(*args, **kwargs)
         client.diagnostics = {
-            path_to_uri(str(target)): [{"range": {"start": {}}, "severity": 1, "message": "inside"}],
-            path_to_uri(str(external)): [{"range": {"start": {}}, "severity": 1, "message": "outside"}],
+            path_to_uri(str(target)): [
+                {"range": {"start": {}}, "severity": 1, "message": "inside"}
+            ],
+            path_to_uri(str(external)): [
+                {"range": {"start": {}}, "severity": 1, "message": "outside"}
+            ],
         }
         instances.append(client)
         return client
@@ -77,7 +83,9 @@ def test_calls_without_include_paths_keep_default_behavior(
     target.write_text("<?php", encoding="utf-8")
     client = RecordingClient(str(tmp_path))
     client.diagnostics = {
-        path_to_uri(str(target)): [{"range": {"start": {}}, "severity": 1, "message": "inside"}]
+        path_to_uri(str(target)): [
+            {"range": {"start": {}}, "severity": 1, "message": "inside"}
+        ]
     }
 
     with (
@@ -89,12 +97,16 @@ def test_calls_without_include_paths_keep_default_behavior(
     assert create.call_args.kwargs["include_paths"].paths == ()
     assert client.events == ["open"]  # no wait for dependency indexing
     sleep.assert_called_once_with(expected_sleep)
-    assert [(item.file_path, item.message) for item in result] == [("main.php", "inside")]
+    assert [(item.file_path, item.message) for item in result] == [
+        ("main.php", "inside")
+    ]
     assert client.stopped
 
 
 @pytest.mark.parametrize("paths", [["relative"], [""], [7]])
-def test_invalid_include_paths_fail_before_client_start(tmp_path: Path, paths: list) -> None:
+def test_invalid_include_paths_fail_before_client_start(
+    tmp_path: Path, paths: list
+) -> None:
     with patch("intelephense_watcher.api.LspClient") as client:
         with pytest.raises((TypeError, ValueError)):
             get_diagnostics(str(tmp_path), include_paths=paths)

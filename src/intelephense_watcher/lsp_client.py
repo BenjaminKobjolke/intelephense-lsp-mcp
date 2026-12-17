@@ -1,10 +1,12 @@
 """LSP client for communicating with Intelephense."""
+
 import os
 import subprocess
 import sys
 import threading
 import time
 from typing import Any, Callable, Optional
+
 from intelephense_watcher.config.constants import COLORS, CONSTANTS
 from intelephense_watcher.lsp_session import IncludePathSettings, LspSession
 from intelephense_watcher.lsp_transport import LspTransport
@@ -12,9 +14,17 @@ from intelephense_watcher.utils.uri import normalize_uri, path_to_uri, uri_to_pa
 
 __all__ = ["LspClient", "path_to_uri", "uri_to_path", "normalize_uri"]
 
+
 class LspClient:
     """LSP client for communicating with Intelephense."""
-    def __init__(self, workspace_path: str, request_timeout: float = 30.0, *, include_paths: IncludePathSettings | None = None):
+
+    def __init__(
+        self,
+        workspace_path: str,
+        request_timeout: float = 30.0,
+        *,
+        include_paths: IncludePathSettings | None = None,
+    ):
         self.workspace_path = os.path.abspath(workspace_path)
         self.request_timeout = request_timeout
         self.process: Optional[subprocess.Popen[bytes]] = None
@@ -35,14 +45,26 @@ class LspClient:
 
     def start(self) -> bool:
         try:
-            self.process = subprocess.Popen(list(CONSTANTS.LSP_COMMAND), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, shell=os.name == "nt")
+            self.process = subprocess.Popen(
+                list(CONSTANTS.LSP_COMMAND),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                bufsize=0,
+                shell=os.name == "nt",
+            )
+            if self.process.stdout is None or self.process.stdin is None:
+                raise RuntimeError("Intelephense process streams were not created")
             self.running = True
             self.transport = LspTransport(self.process.stdout, self.process.stdin)
             self.reader_thread = threading.Thread(target=self._reader_loop, daemon=True)
             self.reader_thread.start()
             return True
         except FileNotFoundError:
-            print(f"{COLORS.RED}Error: intelephense not found.{COLORS.RESET}", file=sys.stderr)
+            print(
+                f"{COLORS.RED}Error: intelephense not found.{COLORS.RESET}",
+                file=sys.stderr,
+            )
             print("Please install it with: npm install -g intelephense", file=sys.stderr)
             return False
 
@@ -63,7 +85,9 @@ class LspClient:
                 self.transport.send(message)
             except (BrokenPipeError, OSError):
                 self.running = False
-                self.session.set_indexing_error("Intelephense connection closed during dependency indexing")
+                self.session.set_indexing_error(
+                    "Intelephense connection closed during dependency indexing"
+                )
 
     def send_request(self, method: str, params: dict[str, Any]) -> Optional[Any]:
         with self.lock:
@@ -94,7 +118,9 @@ class LspClient:
             message = self._read_message()
             if message is None:
                 self.running = False
-                self.session.set_indexing_error("Intelephense exited before dependency indexing completed")
+                self.session.set_indexing_error(
+                    "Intelephense exited before dependency indexing completed"
+                )
                 return
             if "id" in message and ("result" in message or "error" in message):
                 req_id = message["id"]
@@ -103,7 +129,10 @@ class LspClient:
                         if "error" in message:
                             self.response_errors[req_id] = message["error"]
                             self.responses[req_id] = None
-                            self.session.set_indexing_error(f"Intelephense request failed: {message['error'].get('message', 'unknown error')}")
+                            error_message = message["error"].get("message", "unknown error")
+                            self.session.set_indexing_error(
+                                f"Intelephense request failed: {error_message}"
+                            )
                         else:
                             self.responses[req_id] = message.get("result")
                         self.pending_requests.pop(req_id).set()
@@ -133,7 +162,16 @@ class LspClient:
         self.server_capabilities = caps if isinstance(caps, dict) else {}
         self.send_notification("initialized", {})
         if self.session.include_paths:
-            self.send_notification("workspace/didChangeConfiguration", {"settings": {"intelephense": {"environment": {"includePaths": self.session.include_paths}}}})
+            self.send_notification(
+                "workspace/didChangeConfiguration",
+                {
+                    "settings": {
+                        "intelephense": {
+                            "environment": {"includePaths": self.session.include_paths}
+                        }
+                    }
+                },
+            )
         return True
 
     def wait_for_indexing(self) -> None:
@@ -151,7 +189,17 @@ class LspClient:
         except OSError:
             return
         uri = path_to_uri(file_path)
-        self.send_notification("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "php", "version": 1, "text": content}})
+        self.send_notification(
+            "textDocument/didOpen",
+            {
+                "textDocument": {
+                    "uri": uri,
+                    "languageId": "php",
+                    "version": 1,
+                    "text": content,
+                }
+            },
+        )
         self._opened_uris.add(uri)
 
     def change_document(self, file_path: str) -> None:
@@ -160,7 +208,16 @@ class LspClient:
                 content = stream.read()
         except OSError:
             return
-        self.send_notification("textDocument/didChange", {"textDocument": {"uri": path_to_uri(file_path), "version": int(time.time())}, "contentChanges": [{"text": content}]})
+        self.send_notification(
+            "textDocument/didChange",
+            {
+                "textDocument": {
+                    "uri": path_to_uri(file_path),
+                    "version": int(time.time()),
+                },
+                "contentChanges": [{"text": content}],
+            },
+        )
 
     def close_document(self, file_path: str) -> None:
         uri = path_to_uri(file_path)
@@ -177,17 +234,47 @@ class LspClient:
         if changes:
             self.send_notification("workspace/didChangeWatchedFiles", {"changes": changes})
 
-    def find_references(self, file_path: str, line: int, character: int, include_declaration: bool = True) -> Optional[list[dict[str, Any]]]:
-        return self.send_request("textDocument/references", {"textDocument": {"uri": path_to_uri(file_path)}, "position": {"line": line, "character": character}, "context": {"includeDeclaration": include_declaration}})
+    def find_references(
+        self,
+        file_path: str,
+        line: int,
+        character: int,
+        include_declaration: bool = True,
+    ) -> Optional[list[dict[str, Any]]]:
+        return self.send_request(
+            "textDocument/references",
+            {
+                "textDocument": {"uri": path_to_uri(file_path)},
+                "position": {"line": line, "character": character},
+                "context": {"includeDeclaration": include_declaration},
+            },
+        )
 
-    def go_to_definition(self, file_path: str, line: int, character: int) -> Optional[list[dict[str, Any]]]:
-        return self.send_request("textDocument/definition", {"textDocument": {"uri": path_to_uri(file_path)}, "position": {"line": line, "character": character}})
+    def go_to_definition(
+        self, file_path: str, line: int, character: int
+    ) -> Optional[list[dict[str, Any]]]:
+        return self.send_request(
+            "textDocument/definition",
+            {
+                "textDocument": {"uri": path_to_uri(file_path)},
+                "position": {"line": line, "character": character},
+            },
+        )
 
     def get_hover(self, file_path: str, line: int, character: int) -> Optional[dict[str, Any]]:
-        return self.send_request("textDocument/hover", {"textDocument": {"uri": path_to_uri(file_path)}, "position": {"line": line, "character": character}})
+        return self.send_request(
+            "textDocument/hover",
+            {
+                "textDocument": {"uri": path_to_uri(file_path)},
+                "position": {"line": line, "character": character},
+            },
+        )
 
     def get_document_symbols(self, file_path: str) -> Optional[list[dict[str, Any]]]:
-        return self.send_request("textDocument/documentSymbol", {"textDocument": {"uri": path_to_uri(file_path)}})
+        return self.send_request(
+            "textDocument/documentSymbol",
+            {"textDocument": {"uri": path_to_uri(file_path)}},
+        )
 
     def search_symbols(self, query: str) -> Optional[list[dict[str, Any]]]:
         return self.send_request("workspace/symbol", {"query": query})

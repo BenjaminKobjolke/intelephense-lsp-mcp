@@ -1,7 +1,7 @@
 """Library API for programmatic access to Intelephense diagnostics."""
 
-import time
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -54,13 +54,14 @@ def _convert_to_diagnostics(
     Returns:
         List of Diagnostic objects.
     """
-    import os
-
     results: list[Diagnostic] = []
 
     for uri, diags in raw_diagnostics.items():
         file_path = os.path.realpath(uri_to_path(uri))
-        if project_targets is not None and os.path.normcase(file_path) not in project_targets:
+        if (
+            project_targets is not None
+            and os.path.normcase(file_path) not in project_targets
+        ):
             continue
         try:
             rel_path = os.path.relpath(file_path, workspace_path)
@@ -113,8 +114,6 @@ def get_diagnostics(
     Raises:
         RuntimeError: If the LSP client fails to start or initialize.
     """
-    import os
-
     project_path = os.path.realpath(os.path.abspath(project_path))
     include_settings = IncludePathSettings.from_paths(include_paths)
 
@@ -142,7 +141,9 @@ def get_diagnostics(
             except ValueError:
                 continue
             php_files.append(str(resolved))
-        project_targets = {os.path.normcase(os.path.realpath(path)) for path in php_files}
+        project_targets = {
+            os.path.normcase(os.path.realpath(path)) for path in php_files
+        }
         for file_path in php_files:
             client.open_document(file_path)
 
@@ -157,8 +158,12 @@ def get_diagnostics(
         severity_num = _severity_to_number(min_severity)
         filtered = filter_diagnostics_by_severity(raw_diagnostics, severity_num)
         if ignore_patterns:
-            filtered = filter_by_ignore_patterns(filtered, ignore_patterns, project_path)
-        filtered = filter_unused_underscore_variables(filtered, ignore_unused_underscore)
+            filtered = filter_by_ignore_patterns(
+                filtered, ignore_patterns, project_path
+            )
+        filtered = filter_unused_underscore_variables(
+            filtered, ignore_unused_underscore
+        )
 
         # Convert to Diagnostic objects
         return _convert_to_diagnostics(filtered, project_path, project_targets)

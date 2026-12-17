@@ -1,37 +1,59 @@
 """Tests for LSP session initialization and request routing."""
 
-from intelephense_watcher.lsp_session import LspSession
 from pathlib import Path
+
 import pytest
+
+from intelephense_watcher.lsp_session import LspSession
 
 
 def test_unsupported_server_request_gets_method_not_found_and_preserves_id() -> None:
     sent = []
     session = LspSession("/workspace", sent.append)
-    session.handle_server_request({"id": "server-1", "method": "unsupported", "params": {}})
-    assert sent == [{
-        "jsonrpc": "2.0",
-        "id": "server-1",
-        "error": {"code": -32601, "message": "Method not found: unsupported"},
-    }]
+    session.handle_server_request(
+        {"id": "server-1", "method": "unsupported", "params": {}}
+    )
+    assert sent == [
+        {
+            "jsonrpc": "2.0",
+            "id": "server-1",
+            "error": {"code": -32601, "message": "Method not found: unsupported"},
+        }
+    ]
 
 
-def test_include_settings_answer_configuration_sections_in_order(tmp_path: Path) -> None:
+def test_include_settings_answer_configuration_sections_in_order(
+    tmp_path: Path,
+) -> None:
     dependency = tmp_path / "dependency"
     dependency.mkdir()
     sent = []
     session = LspSession("/workspace", sent.append, [str(dependency)])
-    session.handle_server_request({"id": 8, "method": "workspace/configuration", "params": {
-        "items": [{"section": "intelephense"}, {"section": "intelephense.environment"},
-                  {"section": "intelephense.environment.includePaths"}, {"section": "other"}]
-    }})
+    session.handle_server_request(
+        {
+            "id": 8,
+            "method": "workspace/configuration",
+            "params": {
+                "items": [
+                    {"section": "intelephense"},
+                    {"section": "intelephense.environment"},
+                    {"section": "intelephense.environment.includePaths"},
+                    {"section": "other"},
+                ]
+            },
+        }
+    )
     assert sent[0]["result"] == [
         {"environment": {"includePaths": [str(dependency.resolve())]}},
-        {"includePaths": [str(dependency.resolve())]}, [str(dependency.resolve())], None,
+        {"includePaths": [str(dependency.resolve())]},
+        [str(dependency.resolve())],
+        None,
     ]
 
 
-def test_include_paths_validate_and_deduplicate_without_mutation(tmp_path: Path) -> None:
+def test_include_paths_validate_and_deduplicate_without_mutation(
+    tmp_path: Path,
+) -> None:
     dependency = tmp_path / "dependency"
     dependency.mkdir()
     original = [str(dependency), str(dependency)]
@@ -42,12 +64,25 @@ def test_include_paths_validate_and_deduplicate_without_mutation(tmp_path: Path)
         LspSession("/workspace", lambda _: None, ["relative"])
 
 
-@pytest.mark.parametrize("events", [
-    [{"method": "indexingStarted"}, {"method": "indexingEnded"}],
-    [{"method": "$/progress", "params": {"token": "idx", "value": {"kind": "begin"}}},
-     {"method": "$/progress", "params": {"token": "idx", "value": {"kind": "end"}}}],
-])
-def test_indexing_completion_is_retained_before_wait(events: list[dict], tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "events",
+    [
+        [{"method": "indexingStarted"}, {"method": "indexingEnded"}],
+        [
+            {
+                "method": "$/progress",
+                "params": {"token": "idx", "value": {"kind": "begin"}},
+            },
+            {
+                "method": "$/progress",
+                "params": {"token": "idx", "value": {"kind": "end"}},
+            },
+        ],
+    ],
+)
+def test_indexing_completion_is_retained_before_wait(
+    events: list[dict], tmp_path: Path
+) -> None:
     directory = tmp_path / "dep"
     directory.mkdir()
     session = LspSession("/workspace", lambda _: None, [str(directory)])
@@ -60,20 +95,31 @@ def test_unrelated_progress_end_does_not_count_as_indexing(tmp_path: Path) -> No
     directory = tmp_path / "dep"
     directory.mkdir()
     session = LspSession("/workspace", lambda _: None, [str(directory)])
-    session.handle_notification({"method": "$/progress", "params": {"token": "other", "value": {"kind": "end"}}})
+    session.handle_notification(
+        {"method": "$/progress", "params": {"token": "other", "value": {"kind": "end"}}}
+    )
     with pytest.raises(TimeoutError):
         session.wait_for_indexing(0.001)
 
 
-def test_overlapping_progress_cycles_wait_for_every_started_token(tmp_path: Path) -> None:
+def test_overlapping_progress_cycles_wait_for_every_started_token(
+    tmp_path: Path,
+) -> None:
     directory = tmp_path / "dep"
     directory.mkdir()
     session = LspSession("/workspace", lambda _: None, [str(directory)])
     for token, kind in [("one", "begin"), ("two", "begin"), ("one", "end")]:
-        session.handle_notification({"method": "$/progress", "params": {"token": token, "value": {"kind": kind}}})
+        session.handle_notification(
+            {
+                "method": "$/progress",
+                "params": {"token": token, "value": {"kind": kind}},
+            }
+        )
     with pytest.raises(TimeoutError):
         session.wait_for_indexing(0.001)
-    session.handle_notification({"method": "$/progress", "params": {"token": "two", "value": {"kind": "end"}}})
+    session.handle_notification(
+        {"method": "$/progress", "params": {"token": "two", "value": {"kind": "end"}}}
+    )
     session.wait_for_indexing(0.01)
 
 

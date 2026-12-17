@@ -2,13 +2,13 @@
 
 import json
 import threading
-from typing import Any, BinaryIO
+from typing import IO, Any
 
 
 class LspTransport:
     """Read and write complete LSP messages over binary streams."""
 
-    def __init__(self, reader: BinaryIO, writer: BinaryIO) -> None:
+    def __init__(self, reader: IO[bytes], writer: IO[bytes]) -> None:
         self.reader = reader
         self.writer = writer
         self._write_lock = threading.Lock()
