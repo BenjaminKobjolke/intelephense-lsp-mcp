@@ -191,3 +191,53 @@ start.bat . --no-ignore-unused-underscore
 - `DEBUG` - Set to `1` or `true` for debug mode
 - `LSP_TIMEOUT` - Request timeout in seconds (default: 30)
 - `INTELEPHENSE_HTTP_PORT` - HTTP diagnostics server port (default: 19850)
+
+## Library API: dependency include paths
+
+The Python library API can index dependency directories for symbol resolution while keeping diagnostics limited to PHP files inside the selected project root. This is separate from the MCP server's `get_diagnostics` tool contract.
+
+```python
+from pathlib import Path
+from intelephense_watcher.api import get_diagnostics
+
+project = Path("content").resolve()
+diagnostics = get_diagnostics(
+    str(project),
+    min_severity="hint",
+    ignore_unused_underscore=True,
+    ignore_patterns=None,
+    timeout=3.0,
+    include_paths=[(project / "../src").resolve().as_posix(),
+                   (project / "../vendor").resolve().as_posix()],
+)
+```
+
+The signature is `get_diagnostics(project_path, min_severity="hint", ignore_unused_underscore=True, ignore_patterns=None, timeout=3.0, include_paths: list[str] | None = None)`. Each include path must be an absolute path to an existing directory. `None` and `[]` preserve the prior behavior; included directories provide symbols only and are never opened as diagnostic targets or included in returned paths.
+
+For non-empty include paths, the API waits for an indexing cycle to finish before opening project files. This readiness wait is bounded by the LSP request timeout (30 seconds by default); diagnostic collection then uses the independent `timeout` argument (3 seconds by default). Readiness timeout, server exit, or indexing errors raise an error instead of returning an empty result. The client supports legacy `indexingStarted`/`indexingEnded` notifications and work-done `$/progress` indexing events.
+
+## Testing
+
+Unit tests run with `tools\\run_tests.bat`. Real-server integration tests run separately with `tools\\run_integration_tests.bat` and require Node.js plus the Intelephense executable on `PATH`; they skip with a clear reason when it is unavailable. These tests do not fetch Composer packages or install/upgrade Intelephense.
+
+## Installing the include-path API for CLI Code Analyzer
+
+The consumer's existing upgrade flow can install the package from the historical repository URL:
+
+```powershell
+python -m pip install --upgrade --force-reinstall --no-deps "git+https://github.com/BenjaminKobjolke/intelephense-mpc-windows.git"
+```
+
+For a reproducible installation, pin the actual full commit recorded by this todo's watcher after it has successfully pushed. Replace the placeholder only with that published commit hash, not the planning baseline:
+
+```powershell
+python -m pip install --upgrade --force-reinstall --no-deps "git+https://github.com/BenjaminKobjolke/intelephense-mpc-windows.git@<published-full-commit>"
+```
+
+The renamed repository URL is equivalent: `https://github.com/BenjaminKobjolke/intelephense-lsp-mcp.git`. The CLI Code Analyzer package gate can inspect the published signature with:
+
+```powershell
+python -c "import inspect; from intelephense_watcher.api import get_diagnostics; print(inspect.signature(get_diagnostics))"
+```
+
+The analyzer integration remains in todo #20168; content configuration and removal of analysis stubs remain in #20165.
