@@ -1,30 +1,27 @@
 """LSP client for communicating with Intelephense."""
-
-import json
 import os
 import subprocess
 import sys
 import threading
 import time
 from typing import Any, Callable, Optional
-
 from intelephense_watcher.config.constants import COLORS, CONSTANTS
+from intelephense_watcher.lsp_session import IncludePathSettings, LspSession
+from intelephense_watcher.lsp_transport import LspTransport
 from intelephense_watcher.utils.uri import normalize_uri, path_to_uri, uri_to_path
 
-# Re-export for backwards compatibility
 __all__ = ["LspClient", "path_to_uri", "uri_to_path", "normalize_uri"]
-
 
 class LspClient:
     """LSP client for communicating with Intelephense."""
-
-    def __init__(self, workspace_path: str, request_timeout: float = 30.0):
+    def __init__(self, workspace_path: str, request_timeout: float = 30.0, *, include_paths: IncludePathSettings | None = None):
         self.workspace_path = os.path.abspath(workspace_path)
         self.request_timeout = request_timeout
         self.process: Optional[subprocess.Popen[bytes]] = None
         self.request_id = 0
-        self.pending_requests: dict[int, threading.Event] = {}
-        self.responses: dict[int, Any] = {}
+        self.pending_requests: dict[int | str, threading.Event] = {}
+        self.responses: dict[int | str, Any] = {}
+        self.response_errors: dict[int | str, dict[str, Any]] = {}
         self.lock = threading.Lock()
         self.reader_thread: Optional[threading.Thread] = None
         self.running = False
@@ -33,21 +30,14 @@ class LspClient:
         self.on_diagnostics_updated: Optional[Callable[[], None]] = None
         self.server_capabilities: dict[str, Any] = {}
         self._opened_uris: set[str] = set()
+        self.transport: Optional[LspTransport] = None
+        self.session = LspSession(self.workspace_path, self._send_message, include_paths)
 
     def start(self) -> bool:
-        """Start the Intelephense process."""
         try:
-            # On Windows, use shell=True to find .cmd scripts in PATH
-            use_shell = os.name == "nt"
-            self.process = subprocess.Popen(
-                list(CONSTANTS.LSP_COMMAND),
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                bufsize=0,
-                shell=use_shell,
-            )
+            self.process = subprocess.Popen(list(CONSTANTS.LSP_COMMAND), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0, shell=os.name == "nt")
             self.running = True
+            self.transport = LspTransport(self.process.stdout, self.process.stdin)
             self.reader_thread = threading.Thread(target=self._reader_loop, daemon=True)
             self.reader_thread.start()
             return True
@@ -57,328 +47,147 @@ class LspClient:
             return False
 
     def stop(self) -> None:
-        """Stop the LSP client."""
         self.running = False
-        if self.process:
+        self.session.set_indexing_error("Intelephense stopped before dependency indexing completed")
+        if self.process and self.process.poll() is None:
             self.process.terminate()
-            self.process.wait()
+            try:
+                self.process.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait(timeout=2)
 
     def _send_message(self, message: dict[str, Any]) -> None:
-        """Send a JSON-RPC message to the LSP server."""
-        if not self.process or not self.process.stdin:
-            return
-
-        content = json.dumps(message)
-        header = f"Content-Length: {len(content)}\r\n\r\n"
-        full_message = header + content
-
-        try:
-            self.process.stdin.write(full_message.encode("utf-8"))
-            self.process.stdin.flush()
-        except (BrokenPipeError, OSError):
-            self.running = False
+        if self.transport is not None:
+            try:
+                self.transport.send(message)
+            except (BrokenPipeError, OSError):
+                self.running = False
+                self.session.set_indexing_error("Intelephense connection closed during dependency indexing")
 
     def send_request(self, method: str, params: dict[str, Any]) -> Optional[Any]:
-        """Send a request and wait for response."""
         with self.lock:
             self.request_id += 1
             req_id = self.request_id
             event = threading.Event()
             self.pending_requests[req_id] = event
-
-        message = {
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "method": method,
-            "params": params,
-        }
-        self._send_message(message)
-
-        # Wait for response with timeout
+        self._send_message({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
         if event.wait(timeout=self.request_timeout):
             with self.lock:
+                self.response_errors.pop(req_id, None)
                 return self.responses.pop(req_id, None)
+        with self.lock:
+            self.pending_requests.pop(req_id, None)
         return None
 
     def send_notification(self, method: str, params: dict[str, Any]) -> None:
-        """Send a notification (no response expected)."""
-        message = {
-            "jsonrpc": "2.0",
-            "method": method,
-            "params": params,
-        }
-        self._send_message(message)
+        self._send_message({"jsonrpc": "2.0", "method": method, "params": params})
 
     def _read_message(self) -> Optional[dict[str, Any]]:
-        """Read a single LSP message from stdout."""
-        if not self.process or not self.process.stdout:
-            return None
-
         try:
-            # Read headers
-            headers: dict[str, str] = {}
-            while True:
-                line = self.process.stdout.readline().decode("utf-8")
-                if not line or line == "\r\n":
-                    break
-                if ":" in line:
-                    key, value = line.split(":", 1)
-                    headers[key.strip()] = value.strip()
-
-            if "Content-Length" not in headers:
-                return None
-
-            # Read content
-            content_length = int(headers["Content-Length"])
-            content = self.process.stdout.read(content_length).decode("utf-8")
-            message = json.loads(content)
-            if isinstance(message, dict):
-                return message
-            return None
-        except (json.JSONDecodeError, ValueError, OSError):
+            return self.transport.read() if self.transport else None
+        except (ValueError, OSError):
             return None
 
     def _reader_loop(self) -> None:
-        """Background thread to read LSP messages."""
         while self.running:
             message = self._read_message()
-            if not message:
-                continue
-
-            # Handle response to a request
-            if "id" in message and "result" in message:
+            if message is None:
+                self.running = False
+                self.session.set_indexing_error("Intelephense exited before dependency indexing completed")
+                return
+            if "id" in message and ("result" in message or "error" in message):
                 req_id = message["id"]
                 with self.lock:
                     if req_id in self.pending_requests:
-                        self.responses[req_id] = message.get("result")
-                        self.pending_requests[req_id].set()
-                        del self.pending_requests[req_id]
-
-            # Handle notifications (like diagnostics)
+                        if "error" in message:
+                            self.response_errors[req_id] = message["error"]
+                            self.responses[req_id] = None
+                            self.session.set_indexing_error(f"Intelephense request failed: {message['error'].get('message', 'unknown error')}")
+                        else:
+                            self.responses[req_id] = message.get("result")
+                        self.pending_requests.pop(req_id).set()
+            elif "method" in message and "id" in message:
+                self.session.handle_server_request(message)
             elif "method" in message:
                 self._handle_notification(message)
 
     def _handle_notification(self, message: dict[str, Any]) -> None:
-        """Handle incoming notifications from the server."""
-        method = message.get("method", "")
-        params = message.get("params", {})
-
-        if method == "textDocument/publishDiagnostics":
-            uri = params.get("uri", "")
-            diagnostics = params.get("diagnostics", [])
-
+        self.session.handle_notification(message)
+        if message.get("method") == "textDocument/publishDiagnostics":
+            params = message.get("params", {})
+            uri, diagnostics = params.get("uri", ""), params.get("diagnostics", [])
             with self.diagnostics_lock:
                 if diagnostics:
                     self.diagnostics[uri] = diagnostics
-                elif uri in self.diagnostics:
-                    del self.diagnostics[uri]
-
+                else:
+                    self.diagnostics.pop(uri, None)
             if self.on_diagnostics_updated:
                 self.on_diagnostics_updated()
 
     def initialize(self) -> bool:
-        """Perform LSP initialization handshake."""
-        workspace_uri = path_to_uri(self.workspace_path)
-
-        init_params = {
-            "processId": os.getpid(),
-            "rootUri": workspace_uri,
-            "rootPath": self.workspace_path,
-            "capabilities": {
-                "textDocument": {
-                    "publishDiagnostics": {
-                        "relatedInformation": True,
-                    },
-                    "synchronization": {
-                        "didSave": True,
-                        "willSave": False,
-                        "willSaveWaitUntil": False,
-                    },
-                },
-                "workspace": {
-                    "workspaceFolders": True,
-                    "didChangeWatchedFiles": {
-                        "dynamicRegistration": False,
-                    },
-                },
-            },
-            "workspaceFolders": [
-                {"uri": workspace_uri, "name": os.path.basename(self.workspace_path)}
-            ],
-        }
-
-        result = self.send_request("initialize", init_params)
+        result = self.send_request("initialize", self.session.initialization_params())
         if not isinstance(result, dict):
             return False
-
-        # Store server capabilities
-        capabilities = result.get("capabilities", {})
-        self.server_capabilities = capabilities if isinstance(capabilities, dict) else {}
-
-        # Send initialized notification
+        caps = result.get("capabilities", {})
+        self.server_capabilities = caps if isinstance(caps, dict) else {}
         self.send_notification("initialized", {})
+        if self.session.include_paths:
+            self.send_notification("workspace/didChangeConfiguration", {"settings": {"intelephense": {"environment": {"includePaths": self.session.include_paths}}}})
         return True
 
-    def open_document(self, file_path: str) -> None:
-        """Open a document in the LSP server."""
-        try:
-            with open(file_path, "r", encoding="utf-8", errors="replace") as f:
-                content = f.read()
-        except (IOError, OSError):
-            return
+    def wait_for_indexing(self) -> None:
+        if self.session.include_paths:
+            try:
+                self.session.wait_for_indexing(self.request_timeout)
+            except (RuntimeError, TimeoutError):
+                self.stop()
+                raise
 
+    def open_document(self, file_path: str) -> None:
+        try:
+            with open(file_path, encoding="utf-8", errors="replace") as stream:
+                content = stream.read()
+        except OSError:
+            return
         uri = path_to_uri(file_path)
-        self.send_notification(
-            "textDocument/didOpen",
-            {
-                "textDocument": {
-                    "uri": uri,
-                    "languageId": "php",
-                    "version": 1,
-                    "text": content,
-                }
-            },
-        )
+        self.send_notification("textDocument/didOpen", {"textDocument": {"uri": uri, "languageId": "php", "version": 1, "text": content}})
         self._opened_uris.add(uri)
 
     def change_document(self, file_path: str) -> None:
-        """Notify server of document change."""
         try:
-            with open(file_path, "r", encoding="utf-8", errors="replace") as f:
-                content = f.read()
-        except (IOError, OSError):
+            with open(file_path, encoding="utf-8", errors="replace") as stream:
+                content = stream.read()
+        except OSError:
             return
-
-        uri = path_to_uri(file_path)
-        self.send_notification(
-            "textDocument/didChange",
-            {
-                "textDocument": {
-                    "uri": uri,
-                    "version": int(time.time()),
-                },
-                "contentChanges": [{"text": content}],
-            },
-        )
+        self.send_notification("textDocument/didChange", {"textDocument": {"uri": path_to_uri(file_path), "version": int(time.time())}, "contentChanges": [{"text": content}]})
 
     def close_document(self, file_path: str) -> None:
-        """Close a document in the LSP server."""
         uri = path_to_uri(file_path)
         self.send_notification("textDocument/didClose", {"textDocument": {"uri": uri}})
         self._opened_uris.discard(uri)
-
-        # Remove diagnostics for closed file
         with self.diagnostics_lock:
-            if uri in self.diagnostics:
-                del self.diagnostics[uri]
+            self.diagnostics.pop(uri, None)
 
     def ensure_document_open(self, file_path: str) -> None:
-        """Ensure a document is open in the LSP server.
-
-        If the file has not been opened yet, calls open_document().
-        If it has already been opened, calls change_document() to refresh.
-        """
         uri = path_to_uri(file_path)
-        if uri not in self._opened_uris:
-            self.open_document(file_path)
-        else:
-            self.change_document(file_path)
+        (self.change_document if uri in self._opened_uris else self.open_document)(file_path)
 
     def notify_files_changed(self, changes: list[dict[str, Any]]) -> None:
-        """Send workspace/didChangeWatchedFiles notification.
-
-        Notifies the LSP server about file system changes (created, changed, deleted).
-
-        Args:
-            changes: List of FileEvent dicts with 'uri' and 'type' keys.
-                     Type values: 1=Created, 2=Changed, 3=Deleted.
-        """
         if changes:
             self.send_notification("workspace/didChangeWatchedFiles", {"changes": changes})
 
-    def find_references(
-        self, file_path: str, line: int, character: int, include_declaration: bool = True
-    ) -> Optional[list[dict[str, Any]]]:
-        """Find all references to symbol at position.
+    def find_references(self, file_path: str, line: int, character: int, include_declaration: bool = True) -> Optional[list[dict[str, Any]]]:
+        return self.send_request("textDocument/references", {"textDocument": {"uri": path_to_uri(file_path)}, "position": {"line": line, "character": character}, "context": {"includeDeclaration": include_declaration}})
 
-        Args:
-            file_path: Path to the PHP file
-            line: 0-indexed line number
-            character: 0-indexed column position
-            include_declaration: Whether to include the declaration itself
+    def go_to_definition(self, file_path: str, line: int, character: int) -> Optional[list[dict[str, Any]]]:
+        return self.send_request("textDocument/definition", {"textDocument": {"uri": path_to_uri(file_path)}, "position": {"line": line, "character": character}})
 
-        Returns:
-            List of Location objects or None on error
-        """
-        uri = path_to_uri(file_path)
-        params = {
-            "textDocument": {"uri": uri},
-            "position": {"line": line, "character": character},
-            "context": {"includeDeclaration": include_declaration},
-        }
-        return self.send_request("textDocument/references", params)
-
-    def go_to_definition(
-        self, file_path: str, line: int, character: int
-    ) -> Optional[list[dict[str, Any]]]:
-        """Get definition location for symbol at position.
-
-        Args:
-            file_path: Path to the PHP file
-            line: 0-indexed line number
-            character: 0-indexed column position
-
-        Returns:
-            List of Location objects or None on error
-        """
-        uri = path_to_uri(file_path)
-        params = {
-            "textDocument": {"uri": uri},
-            "position": {"line": line, "character": character},
-        }
-        return self.send_request("textDocument/definition", params)
-
-    def get_hover(
-        self, file_path: str, line: int, character: int
-    ) -> Optional[dict[str, Any]]:
-        """Get hover information for symbol at position.
-
-        Args:
-            file_path: Path to the PHP file
-            line: 0-indexed line number
-            character: 0-indexed column position
-
-        Returns:
-            Hover object or None on error
-        """
-        uri = path_to_uri(file_path)
-        params = {
-            "textDocument": {"uri": uri},
-            "position": {"line": line, "character": character},
-        }
-        return self.send_request("textDocument/hover", params)
+    def get_hover(self, file_path: str, line: int, character: int) -> Optional[dict[str, Any]]:
+        return self.send_request("textDocument/hover", {"textDocument": {"uri": path_to_uri(file_path)}, "position": {"line": line, "character": character}})
 
     def get_document_symbols(self, file_path: str) -> Optional[list[dict[str, Any]]]:
-        """Get all symbols in a document.
-
-        Args:
-            file_path: Path to the PHP file
-
-        Returns:
-            List of DocumentSymbol or SymbolInformation objects
-        """
-        uri = path_to_uri(file_path)
-        params = {"textDocument": {"uri": uri}}
-        return self.send_request("textDocument/documentSymbol", params)
+        return self.send_request("textDocument/documentSymbol", {"textDocument": {"uri": path_to_uri(file_path)}})
 
     def search_symbols(self, query: str) -> Optional[list[dict[str, Any]]]:
-        """Search for symbols in the workspace.
-
-        Args:
-            query: Search query (partial name match)
-
-        Returns:
-            List of SymbolInformation objects
-        """
-        params = {"query": query}
-        return self.send_request("workspace/symbol", params)
+        return self.send_request("workspace/symbol", {"query": query})

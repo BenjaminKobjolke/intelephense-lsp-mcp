@@ -1,7 +1,9 @@
 """Library API for programmatic access to Intelephense diagnostics."""
 
 import time
+import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from intelephense_watcher.config.constants import CONSTANTS
@@ -12,6 +14,7 @@ from intelephense_watcher.diagnostics import (
 )
 from intelephense_watcher.file_handler import scan_php_files
 from intelephense_watcher.lsp_client import LspClient
+from intelephense_watcher.lsp_session import IncludePathSettings
 from intelephense_watcher.utils import uri_to_path
 
 
@@ -40,6 +43,7 @@ def _severity_to_number(severity_name: str) -> int:
 def _convert_to_diagnostics(
     raw_diagnostics: dict[str, list[dict[str, Any]]],
     workspace_path: str,
+    project_targets: set[str] | None = None,
 ) -> list[Diagnostic]:
     """Convert raw LSP diagnostics to Diagnostic objects.
 
@@ -55,7 +59,9 @@ def _convert_to_diagnostics(
     results: list[Diagnostic] = []
 
     for uri, diags in raw_diagnostics.items():
-        file_path = uri_to_path(uri)
+        file_path = os.path.realpath(uri_to_path(uri))
+        if project_targets is not None and os.path.normcase(file_path) not in project_targets:
+            continue
         try:
             rel_path = os.path.relpath(file_path, workspace_path)
         except ValueError:
@@ -87,6 +93,7 @@ def get_diagnostics(
     ignore_unused_underscore: bool = True,
     ignore_patterns: list[str] | None = None,
     timeout: float = 3.0,
+    include_paths: list[str] | None = None,
 ) -> list[Diagnostic]:
     """Get PHP diagnostics for a project.
 
@@ -108,11 +115,10 @@ def get_diagnostics(
     """
     import os
 
-    # Normalize project path
-    project_path = os.path.abspath(project_path)
+    project_path = os.path.realpath(os.path.abspath(project_path))
+    include_settings = IncludePathSettings.from_paths(include_paths)
 
-    # Create and initialize LSP client
-    client = LspClient(project_path)
+    client = LspClient(project_path, include_paths=include_settings)
 
     try:
         if not client.start():
@@ -124,8 +130,19 @@ def get_diagnostics(
         if not client.initialize():
             raise RuntimeError("Failed to initialize LSP connection")
 
-        # Index all PHP files
-        php_files = scan_php_files(project_path)
+        if include_settings.paths:
+            client.wait_for_indexing()
+
+        root = Path(project_path)
+        php_files: list[str] = []
+        for candidate in scan_php_files(project_path):
+            resolved = Path(candidate).resolve()
+            try:
+                resolved.relative_to(root)
+            except ValueError:
+                continue
+            php_files.append(str(resolved))
+        project_targets = {os.path.normcase(os.path.realpath(path)) for path in php_files}
         for file_path in php_files:
             client.open_document(file_path)
 
@@ -144,7 +161,7 @@ def get_diagnostics(
         filtered = filter_unused_underscore_variables(filtered, ignore_unused_underscore)
 
         # Convert to Diagnostic objects
-        return _convert_to_diagnostics(filtered, project_path)
+        return _convert_to_diagnostics(filtered, project_path, project_targets)
 
     finally:
         # Always clean up the client

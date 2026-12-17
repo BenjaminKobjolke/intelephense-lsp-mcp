@@ -2,6 +2,9 @@
 
 from dataclasses import dataclass
 
+JSONRPC_METHOD_NOT_FOUND = -32601
+JSONRPC_PROTOCOL_VERSION = "2.0"
+
 
 @dataclass(frozen=True)
 class Colors:
