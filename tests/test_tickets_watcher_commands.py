@@ -28,7 +28,11 @@ def test_analysis_commands_cover_test_suites_and_static_analysis() -> None:
         "uv run python -m pytest tests/integration/ -m integration -v",
         "uv run python -m ruff check src tests",
         "uv run python -m mypy src",
+        "tools\\analyze_changed_and_new_files.bat",
     ]
+    assert settings["analysis_command_kinds"][
+        "tools\\analyze_changed_and_new_files.bat"
+    ] == "code_quality"
     assert pytest_config.count('"pytest-timeout>=') == 1
     assert re.search(r"(?m)^timeout\s*=\s*120$", pytest_config)
 

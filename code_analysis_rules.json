@@ -1,0 +1,91 @@
+{
+  "log_level": "all",
+  "max_lines_per_file": {
+    "enabled": true,
+    "warning": 300,
+    "error": 500
+  },
+  "global_exclude_paths": [
+    ".git",
+    ".pytest_cache",
+    ".venv",
+    "build",
+    "code_analysis_results",
+    "coverage",
+    "dist",
+    "graphify-out",
+    "node_modules",
+    "tickets",
+    "venv"
+  ],
+  "pmd_duplicates": {
+    "enabled": true,
+    "minimum_tokens": 100,
+    "exclude_patterns": {
+      "python": [
+        "__pycache__/**",
+        "*.pyc",
+        "venv/**",
+        ".venv/**",
+        "*venv/**",
+        "env/**",
+        ".git/**",
+        "build/**",
+        "coverage/**",
+        "dist/**",
+        "graphify-out/**",
+        "node_modules/**",
+        "code_analysis_results/**",
+        "tickets/**"
+      ]
+    }
+  },
+  "pmd_similar_code": {
+    "enabled": false,
+    "minimum_tokens": 100,
+    "ignore_identifiers": true,
+    "ignore_literals": true,
+    "ignore_annotations": false,
+    "exclude_patterns": {
+      "python": [
+        "__pycache__/**",
+        "*.pyc",
+        "venv/**",
+        ".venv/**",
+        "*venv/**",
+        "env/**",
+        ".git/**",
+        "build/**",
+        "coverage/**",
+        "dist/**",
+        "graphify-out/**",
+        "node_modules/**",
+        "code_analysis_results/**",
+        "tickets/**"
+      ]
+    }
+  },
+  "ruff_analyze": {
+    "enabled": true,
+    "select": [
+      "E",
+      "F",
+      "I",
+      "W"
+    ],
+    "ignore": [],
+    "exclude_patterns": [
+      "venv/**",
+      ".venv/**",
+      "__pycache__/**",
+      ".git/**",
+      "build/**",
+      "coverage/**",
+      "dist/**",
+      "graphify-out/**",
+      "node_modules/**",
+      "code_analysis_results/**",
+      "tickets/**"
+    ]
+  }
+}

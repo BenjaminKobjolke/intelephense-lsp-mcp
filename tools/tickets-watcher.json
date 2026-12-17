@@ -6,14 +6,22 @@
     "graphify_update.bat",
     "run_integration_tests.bat",
     "run_tests.bat",
-    "tests.bat"
+    "tests.bat",
+    "analyze_changed_and_new_files.bat",
+    "analyze_code.bat",
+    "analyze_code_config.bat",
+    "analyze_code_config.example.bat"
   ],
   "analysis_commands": [
     "uv run python -m pytest tests/ -m \"not integration\" -v",
     "uv run python -m pytest tests/integration/ -m integration -v",
     "uv run python -m ruff check src tests",
-    "uv run python -m mypy src"
+    "uv run python -m mypy src",
+    "tools\\analyze_changed_and_new_files.bat"
   ],
+  "analysis_command_kinds": {
+    "tools\\analyze_changed_and_new_files.bat": "code_quality"
+  },
   "analysis_commands_seen": {
     "scripts": [
       "graphify_update.bat",
@@ -36,6 +44,9 @@
     },
     "uv run python -m mypy src": {
       "test": "green"
+    },
+    "tools\\analyze_changed_and_new_files.bat": {
+      "code_quality": "green"
     }
   }
 }
