@@ -19,6 +19,20 @@ def test_tests_command_does_not_wait_and_propagates_pytest_status() -> None:
     assert re.search(r"exit\s+/b\s+%(?:test_)?exit_code%", script)
 
 
+def test_analysis_commands_cover_test_suites_and_static_analysis() -> None:
+    settings = json.loads((TOOLS_DIR / "tickets-watcher.json").read_text(encoding="utf-8"))
+    pytest_config = (TOOLS_DIR.parent / "pyproject.toml").read_text(encoding="utf-8")
+
+    assert settings["analysis_commands"] == [
+        'uv run python -m pytest tests/ -m "not integration" -v',
+        "uv run python -m pytest tests/integration/ -m integration -v",
+        "uv run python -m ruff check src tests",
+        "uv run python -m mypy src",
+    ]
+    assert pytest_config.count('"pytest-timeout>=') == 1
+    assert re.search(r"(?m)^timeout\s*=\s*120$", pytest_config)
+
+
 def test_graphify_command_checks_each_command_and_exits_explicitly() -> None:
     script = (TOOLS_DIR / "graphify_update.bat").read_text(encoding="utf-8").lower()
 

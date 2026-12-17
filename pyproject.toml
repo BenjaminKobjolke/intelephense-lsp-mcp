@@ -23,6 +23,7 @@ packages = ["src/intelephense_watcher"]
 [dependency-groups]
 dev = [
     "pytest>=8.0.0",
+    "pytest-timeout>=2.4.0",
     "ruff>=0.8.0",
     "mypy>=1.13.0",
 ]
@@ -45,3 +46,4 @@ testpaths = ["tests"]
 python_files = ["test_*.py"]
 python_functions = ["test_*"]
 markers = ["integration: requires a real Intelephense server"]
+timeout = 120

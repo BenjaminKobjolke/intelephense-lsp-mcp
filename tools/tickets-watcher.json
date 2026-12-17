@@ -8,7 +8,12 @@
     "run_tests.bat",
     "tests.bat"
   ],
-  "analysis_commands": [],
+  "analysis_commands": [
+    "uv run python -m pytest tests/ -m \"not integration\" -v",
+    "uv run python -m pytest tests/integration/ -m integration -v",
+    "uv run python -m ruff check src tests",
+    "uv run python -m mypy src"
+  ],
   "analysis_commands_seen": {
     "scripts": [
       "graphify_update.bat",
@@ -18,5 +23,19 @@
   },
   "analysis_tests_answered": true,
   "analysis_code_quality_answered": true,
-  "project_id": 12432
+  "project_id": 12432,
+  "analysis_command_states": {
+    "uv run python -m pytest tests/ -m \"not integration\" -v": {
+      "test": "green"
+    },
+    "uv run python -m pytest tests/integration/ -m integration -v": {
+      "test": "green"
+    },
+    "uv run python -m ruff check src tests": {
+      "test": "failed"
+    },
+    "uv run python -m mypy src": {
+      "test": "failed"
+    }
+  }
 }
